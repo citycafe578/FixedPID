@@ -26,7 +26,8 @@
       "library.json",
       "library.properties",
       "LICENSE",
-      "README.md"
+      "README.md",
+      "docs/assets/fixedpid-icon.svg"
     ]
   }
 }

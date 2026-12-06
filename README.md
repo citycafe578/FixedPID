@@ -1,5 +1,7 @@
 # FixedPID
 
+<img src="docs/assets/fixedpid-icon.svg" alt="FixedPID" width="80" height="80">
+
 [English](README.md) | [繁體中文](README.zh-TW.md)
 
 Documentation: [Usage guide](docs/USAGE.md) · [使用指南（繁體中文）](docs/USAGE.zh-TW.md)
