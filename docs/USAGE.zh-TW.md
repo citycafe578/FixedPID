@@ -159,6 +159,12 @@ pid.setIntegralLimits(-100, 100);  // I 項最多為輸出增減 ±100
 
 **積分閾值**（`setErrorIntegralThreshold`）讓積分只在接近目標時才啟用。它**不會**在範圍外把積分歸零，只是讓它停止變動。目標大幅變動時很有用。
 
+### 外部飽和回饋
+
+在位置型更新前呼叫 `setExternalSaturation(positive, negative)`，回報致動器或分配器無法再增加輸出的方向。各旗標會阻擋該方向的積分增量。被擋下的更新使用先前已接受的積分狀態，微分歷史仍會更新。
+
+兩個旗標預設為 false，會跨次更新與 `reset()` 保留。請在使用前依最新的致動器回饋更新旗標。回饋失效、過期或已解除時，呼叫 `setExternalSaturation(false, false)`。速度型函式不使用這些旗標。
+
 ## 7. 微分濾波
 
 ```

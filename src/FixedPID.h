@@ -32,6 +32,7 @@ class FixedPID{
         void setErrorIntegralThreshold(int32_t eit);
         void setDerivativeFilter(uint32_t alpha);
         void setDerivativeOnMeasurement(bool enable);
+        void setExternalSaturation(bool positive, bool negative);
         void reset();
 
         int32_t update(int32_t target, int32_t input, uint32_t dt_us);
@@ -75,6 +76,9 @@ class FixedPID{
 
         uint32_t alpha;
         int64_t previousFilteredD;
+
+        bool positive = false;
+        bool negative = false;
 
         int64_t integralFracRemainder;     // position-form, fixed-rate non-divisible frequencies
         int64_t velocityIntegralRemainder;

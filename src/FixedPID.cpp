@@ -263,6 +263,11 @@ void FixedPID::measurementChange(int64_t input, int64_t& change, int64_t& second
     previousInput = input;
 }
 
+void FixedPID::setExternalSaturation(bool positive, bool negative){
+    this->positive = positive;
+    this->negative = negative;
+}
+
 void FixedPID::setOutputLimits(int32_t min, int32_t max){
     if(min > max){
         int32_t t = min;
@@ -364,13 +369,18 @@ void FixedPID::reset(){
 int32_t FixedPID::finishPosition(int64_t error, int64_t newIntegral, int64_t newIntegralFrac, int64_t D){
     // |kp| <= 2^31 and |error| < 2^32, so this product always fits in int64.
     int64_t P = div1000((int64_t)kp * error);
+
+    const auto integralContribution = [this](int64_t state) -> int64_t{
+        int64_t prod = (state < integralMulLimit && state > -integralMulLimit)
+                           ? (int64_t)ki * state
+                           : satMul((int64_t)ki, state);
+        return div1e9(prod);
+    };
+
     int64_t I = 0;
 
     if(ki != 0){
-        int64_t prod = (newIntegral < integralMulLimit && newIntegral > -integralMulLimit)
-                           ? (int64_t)ki * newIntegral
-                           : satMul((int64_t)ki, newIntegral);
-        I = div1e9(prod);
+        I = integralContribution(newIntegral);
 
         if(I > (int64_t)integralMax){
             I = integralMax;
@@ -383,16 +393,30 @@ int32_t FixedPID::finishPosition(int64_t error, int64_t newIntegral, int64_t new
         }
     }
 
-    // |P| < 2^54 and |I| <= 2^31 (clamped above), so P + I cannot overflow; only D can be huge.
-    int64_t candidateOutput = satAdd(P + I, D);
-
     const bool integralIncreased = newIntegral > integral ||
                                    (newIntegral == integral && newIntegralFrac > integralFracRemainder);
     const bool integralDecreased = newIntegral < integral ||
                                    (newIntegral == integral && newIntegralFrac < integralFracRemainder);
     const bool pushesHigh = ki > 0 ? integralIncreased : integralDecreased;
     const bool pushesLow = ki > 0 ? integralDecreased : integralIncreased;
-    if(!((candidateOutput > outputMax && pushesHigh) ||
+
+    const bool externalSaturationBlocksIntegral =
+        (positive && pushesHigh) || (negative && pushesLow);
+    if(externalSaturationBlocksIntegral && ki != 0){
+        I = integralContribution(integral);
+
+        if(I > (int64_t)integralMax){
+            I = integralMax;
+        }else if(I < (int64_t)integralMin){
+            I = integralMin;
+        }
+    }
+
+    // |P| < 2^54 and |I| <= 2^31 (clamped above), so P + I cannot overflow; only D can be huge.
+    int64_t candidateOutput = satAdd(P + I, D);
+
+    if(!externalSaturationBlocksIntegral &&
+       !((candidateOutput > outputMax && pushesHigh) ||
          (candidateOutput < outputMin && pushesLow))){
         integral = newIntegral;
         integralFracRemainder = newIntegralFrac;

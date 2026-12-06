@@ -32,9 +32,9 @@ FixedPID uses integer arithmetic with `int64_t` intermediate calculations instea
 
 ## Status
 
-**Version: v1.1.1**
+**Version: v1.2.0**
 
-Fixes velocity-form calculations with changing sample intervals and non-divisible fixed frequencies, and corrects anti-windup direction for negative Ki. See [Changelog](#changelog).
+Adds optional directional saturation feedback for the position-form PID. See [Changelog](#changelog).
 
 ---
 
@@ -396,8 +396,8 @@ v1.0.0 includes an automated test suite covering functional behavior, edge cases
 ========================================
              TEST RESULT
 ========================================
-Total : 196
-PASS  : 196
+Total : 209
+PASS  : 209
 FAIL  : 0
 ========================================
        ALL TESTS PASSED
@@ -541,6 +541,11 @@ Planned for a later major release:
 ---
 
 ## Changelog
+
+### v1.2.0
+
+* Added `setExternalSaturation(positive, negative)` for position-form anti-windup.
+* Added coverage for both update rates, negative Ki, simultaneous directional limits, and derivative history.
 
 ### v1.1.1
 

@@ -1723,6 +1723,63 @@ void testVariableVelocityWithJitter() {
              errorD.updateVelocity(10, 0, 2000));
 }
 
+void testExternalSaturation(){
+  FixedPID pid;
+  pid.setTunings(0, 1000, 0);
+  pid.setOutputLimits(-100, 100);
+
+  constexpr uint32_t dtUs = 100000;
+  testResult("Integral before external saturation", 20,
+             pid.update(200, 0, dtUs));
+  pid.setExternalSaturation(true, false);
+  testResult("Positive saturation blocks positive error", 20,
+             pid.update(100, 0, dtUs));
+  testResult("Positive saturation allows negative error", 10,
+             pid.update(-100, 0, dtUs));
+  pid.setExternalSaturation(false, false);
+  testResult("Integral resumes after external saturation", 20,
+             pid.update(100, 0, dtUs));
+}
+
+void testFixedRateExternalSaturation() {
+  FixedPID pid;
+  pid.setTunings(0, -1000, 0);
+  pid.setOutputLimits(-100, 100);
+  pid.setFrequency(10);
+
+  testResult("Fixed rate: preload with negative Ki", -20,
+             pid.updateFixedRate(200, 0));
+  pid.setExternalSaturation(false, true);
+  testResult("Fixed rate: negative saturation blocks negative I change", -20,
+             pid.updateFixedRate(100, 0));
+  testResult("Fixed rate: negative saturation allows positive I change", -10,
+             pid.updateFixedRate(-100, 0));
+  pid.setExternalSaturation(false, false);
+  testResult("Fixed rate: integral resumes after saturation", -20,
+             pid.updateFixedRate(100, 0));
+
+  pid.setExternalSaturation(true, true);
+  testResult("Fixed rate: both flags block negative I change", -20,
+             pid.updateFixedRate(100, 0));
+  testResult("Fixed rate: both flags block positive I change", -20,
+             pid.updateFixedRate(-100, 0));
+}
+
+void testExternalSaturationPreservesDerivativeHistory() {
+  FixedPID pid;
+  pid.setTunings(0, 1000, 1000);
+  pid.setOutputLimits(-10000, 10000);
+
+  constexpr uint32_t dtUs = 100000;
+  testResult("External saturation: establish derivative history", 2020,
+             pid.update(200, 0, dtUs));
+  pid.setExternalSaturation(true, false);
+  testResult("External saturation: D still reacts while I holds", 1020,
+             pid.update(300, 0, dtUs));
+  testResult("External saturation: D tracks the latest error", 20,
+             pid.update(300, 0, dtUs));
+}
+
 void testReverseIntegralAntiWindup() {
   for (int sign = -1; sign <= 1; sign += 2) {
     FixedPID variable, fixed;
@@ -2049,6 +2106,9 @@ void setup() {
   testDerivativeOnMeasurement();
   testSetTuningsFloat();
   testVariableVelocityWithJitter();
+  testExternalSaturation();
+  testFixedRateExternalSaturation();
+  testExternalSaturationPreservesDerivativeHistory();
   testReverseIntegralAntiWindup();
   testVelocityFixedRateFraction();
 

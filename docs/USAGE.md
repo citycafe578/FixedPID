@@ -159,6 +159,12 @@ pid.setIntegralLimits(-100, 100);  // the I term may add at most +-100 to the ou
 
 **Integral threshold** (`setErrorIntegralThreshold`) turns the integral on only close to the target. It does *not* reset the integral outside the band; it just stops it from changing. It is useful for large step changes in the target.
 
+### External saturation feedback
+
+Call `setExternalSaturation(positive, negative)` before a position-form update to report which output directions the actuator or allocator cannot further increase. Each flag blocks integral changes toward its corresponding limit. The blocked update uses the previously accepted I state and still updates derivative history.
+
+The flags default to false. They persist across updates and `reset()`. Refresh them from the latest actuator feedback before using it, and call `setExternalSaturation(false, false)` when the feedback is unavailable, stale, or no longer applies. The velocity-form functions do not use these flags.
+
 ## 7. Derivative filter
 
 ```
