@@ -135,14 +135,9 @@ static int32_t refVelocity(const Cfg& c, int32_t t, int32_t in, uint32_t dt, boo
     i128 e = (i128)t - in;
     i128 dP = (i128)c.kp * e / 1000;
 
-    i128 term;
-    if (!fixed) {
-        term = (i128)c.ki * e * (i128)dt;
-    } else {
-        i128 dtu = 1000000u / hz, rem = 1000000u % hz;
-        term = (i128)c.ki * e * dtu + (rem ? ((i128)c.ki * e * rem) / hz : 0);
-    }
-    i128 dI = withinThreshold(e) ? term / 1000000000LL : 0;
+    const i128 elapsedNumerator = fixed ? 1000000u : dt;
+    const i128 divisor = fixed ? (i128)1000000000LL * hz : 1000000000LL;
+    const i128 dI = withinThreshold(e) ? (i128)c.ki * e * elapsedNumerator / divisor : 0;
 
     i128 dD = 0;
     if (c.kd != 0) dD = fixed ? e * ((i128)c.kd * hz) / 1000 : (i128)c.kd * e * 1000 / dt;

@@ -6,7 +6,7 @@
 // Any int32 target/input/gain, any uint32 dt and any valid frequency are
 // accepted. Every intermediate product that could leave the int64 range goes
 // through satAdd()/satMul(), which saturate instead of overflowing, so there is
-// no undefined behavior and the result always ends up inside the output limits.
+// no undefined behavior. Valid updates stay inside the output limits.
 // Results are exact whenever the intermediate values fit in int64.
 
 namespace {
@@ -126,45 +126,41 @@ inline int64_t mulDiv1000(int64_t num, int64_t den){
     return satAdd(satMul(q, TIME_PER_SCALE), (r * TIME_PER_SCALE) / den);
 }
 
-// a * num / den for 0 <= num < den, exact and overflow-free:
-// a = q*den + r  =>  a*num/den = q*num + r*num/den   (|q*num| < |a|).
-inline int64_t mulFrac(int64_t a, int64_t num, int64_t den){
-    int64_t q = a / den;
-    int64_t r = a % den;                         // |r| < den <= 1e6
-    return q * num + (r * num) / den;
+// Split the scaled slope into whole units and a signed Q20 fraction.
+inline int64_t splitSlope(int64_t num, int64_t den, int64_t& fraction){
+    int64_t whole;
+    int64_t remainder;
+    if(num < MUL1000_LIMIT && num > -MUL1000_LIMIT){
+        const int64_t scaled = num * TIME_PER_SCALE;
+        whole = scaled / den;
+        remainder = scaled - whole * den;
+    }else{
+        const int64_t q = num / den;
+        const int64_t scaledRemainder = (num % den) * TIME_PER_SCALE;
+        whole = satAdd(satMul(q, TIME_PER_SCALE), scaledRemainder / den);
+        remainder = scaledRemainder % den;
+    }
+    fraction = (remainder * FRACTION_ONE) / den;
+    return whole;
 }
 
-// Same as mulDiv1000, but the sub-LSB remainder is carried to the next call as a
-// signed Q20 fraction, so it stays valid when den (dt) changes between calls.
-// The carry is added to the exact value of this call BEFORE truncating, which
-// is the same accumulation rule divCarry() uses for a constant denominator.
-inline int64_t mulDiv1000Carry(int64_t num, int64_t den, int64_t& frac){
-    int64_t whole;
-    int64_t r2;                                  // remainder of (num * 1000) / den
-
-    if(num < MUL1000_LIMIT && num > -MUL1000_LIMIT){
-        int64_t t = num * TIME_PER_SCALE;
-        whole = t / den;
-        r2 = t - whole * den;
-    }else{
-        int64_t q = num / den;
-        int64_t r = num % den;
-        whole = satAdd(satMul(q, TIME_PER_SCALE), (r * TIME_PER_SCALE) / den);
-        r2 = (r * TIME_PER_SCALE) % den;
-    }
-
+inline int64_t carrySlope(int64_t whole, int64_t fraction, int64_t& carry){
     if(whole > CARRY_LIMIT || whole < -CARRY_LIMIT){
-        frac = 0;                                // saturating territory: the fraction is irrelevant
+        carry = 0;
         return whole;
     }
-
-    if(r2 == 0 && frac == 0){
-        return whole;                            // exact division, nothing to carry
+    if(fraction == 0 && carry == 0){
+        return whole;
     }
-
-    int64_t total = whole * FRACTION_ONE + (r2 * FRACTION_ONE) / den + frac;
-    frac = total % FRACTION_ONE;
+    const int64_t total = whole * FRACTION_ONE + fraction + carry;
+    carry = total % FRACTION_ONE;
     return total / FRACTION_ONE;
+}
+
+inline int64_t mulDiv1000Carry(int64_t num, int64_t den, int64_t& carry){
+    int64_t fraction;
+    const int64_t whole = splitSlope(num, den, fraction);
+    return carrySlope(whole, fraction, carry);
 }
 
 }
@@ -196,11 +192,13 @@ FixedPID::FixedPID(){
     previousInput = 0;
     previousPreviousInput = 0;
     integral = 0;
+    previousVelocityDt = 0;
     previousPreviousError = 0;
     velocityOutput = 0;
     previousFilteredD = 0;
     integralFracRemainder = 0;
     velocityIntegralRemainder = 0;
+    fixedVelocityIntegralRemainder = 0;
     velocityPRemainder = 0;
     velocityDRemainder = 0;
     velocityDFraction = 0;
@@ -250,6 +248,7 @@ bool FixedPID::setTuningsFloat(float kp, float ki, float kd){
 void FixedPID::setDerivativeOnMeasurement(bool enable){
     derivativeOnMeasurement = enable;
     hasInput = false;
+    previousVelocityDt = 0;
 }
 
 void FixedPID::measurementChange(int64_t input, int64_t& change, int64_t& secondChange){
@@ -286,6 +285,9 @@ void FixedPID::setIntegralLimits(int32_t min, int32_t max){
 
 bool FixedPID::setFrequency(uint32_t hz){
     integralFracRemainder = 0;
+    if(hz != this->hz){
+        fixedVelocityIntegralRemainder = 0;
+    }
 
     if(hz == 0 || hz > 1000000UL){
         dt_us = 0;
@@ -347,11 +349,13 @@ void FixedPID::reset(){
     previousPreviousInput = 0;
     integral = 0;
     previousError = 0;
+    previousVelocityDt = 0;
     previousPreviousError = 0;
     velocityOutput = 0;
     previousFilteredD = 0;
     integralFracRemainder = 0;
     velocityIntegralRemainder = 0;
+    fixedVelocityIntegralRemainder = 0;
     velocityPRemainder = 0;
     velocityDRemainder = 0;
     velocityDFraction = 0;
@@ -370,9 +374,11 @@ int32_t FixedPID::finishPosition(int64_t error, int64_t newIntegral, int64_t new
 
         if(I > (int64_t)integralMax){
             I = integralMax;
+            newIntegralFrac = 0;
             newIntegral = (int64_t)integralMax * INTEGRAL_DIV / (int64_t)ki;
         }else if(I < (int64_t)integralMin){
             I = integralMin;
+            newIntegralFrac = 0;
             newIntegral = (int64_t)integralMin * INTEGRAL_DIV / (int64_t)ki;
         }
     }
@@ -380,8 +386,14 @@ int32_t FixedPID::finishPosition(int64_t error, int64_t newIntegral, int64_t new
     // |P| < 2^54 and |I| <= 2^31 (clamped above), so P + I cannot overflow; only D can be huge.
     int64_t candidateOutput = satAdd(P + I, D);
 
-    if(!((candidateOutput > (int64_t)outputMax && error > 0) ||
-         (candidateOutput < (int64_t)outputMin && error < 0))){
+    const bool integralIncreased = newIntegral > integral ||
+                                   (newIntegral == integral && newIntegralFrac > integralFracRemainder);
+    const bool integralDecreased = newIntegral < integral ||
+                                   (newIntegral == integral && newIntegralFrac < integralFracRemainder);
+    const bool pushesHigh = ki > 0 ? integralIncreased : integralDecreased;
+    const bool pushesLow = ki > 0 ? integralDecreased : integralIncreased;
+    if(!((candidateOutput > outputMax && pushesHigh) ||
+         (candidateOutput < outputMin && pushesLow))){
         integral = newIntegral;
         integralFracRemainder = newIntegralFrac;
     }
@@ -473,9 +485,9 @@ int32_t FixedPID::updateVelocity(int32_t target, int32_t input, uint32_t dt_us){
     int64_t error = applyDeadband((int64_t)target - (int64_t)input);
     int64_t errorChange = error - previousError;
     int64_t secondErrorChange = error - 2 * previousError + previousPreviousError;
+    int64_t measurementDelta = 0;
     if(derivativeOnMeasurement){
-        int64_t unused;
-        measurementChange((int64_t)input, unused, secondErrorChange);   // D only; P stays on the error
+        measurementChange((int64_t)input, measurementDelta, secondErrorChange);
     }
 
     int64_t deltaP = divCarry(satMul((int64_t)kp, errorChange), PID_SCALE, velocityPRemainder);
@@ -488,10 +500,23 @@ int32_t FixedPID::updateVelocity(int32_t target, int32_t input, uint32_t dt_us){
 
     int64_t deltaD = 0;
     if(kd != 0){
-        deltaD = mulDiv1000Carry(satMul((int64_t)kd, secondErrorChange),
-                                 (int64_t)dt_us, velocityDFraction);
+        if(previousVelocityDt != 0 && previousVelocityDt != dt_us){
+            // Take the difference of two slopes, each with its own sample interval.
+            const int64_t change = derivativeOnMeasurement ? measurementDelta : errorChange;
+            const int64_t previousChange = change - secondErrorChange;
+            int64_t currentFraction, previousFraction;
+            const int64_t current = splitSlope(satMul((int64_t)kd, change), dt_us, currentFraction);
+            const int64_t negativePrevious = splitSlope(satMul((int64_t)kd, -previousChange),
+                                                         previousVelocityDt, previousFraction);
+            deltaD = carrySlope(satAdd(current, negativePrevious),
+                                currentFraction + previousFraction, velocityDFraction);
+        }else{
+            deltaD = mulDiv1000Carry(satMul((int64_t)kd, secondErrorChange),
+                                     dt_us, velocityDFraction);
+        }
         deltaD = filterDerivative(deltaD);
     }
+    previousVelocityDt = dt_us;
 
     return finishVelocity(error, deltaP, deltaI, deltaD);
 }
@@ -504,21 +529,19 @@ int32_t FixedPID::updateVelocityFixedRate(int32_t target, int32_t input){
     int64_t error = applyDeadband((int64_t)target - (int64_t)input);
     int64_t errorChange = error - previousError;
     int64_t secondErrorChange = error - 2 * previousError + previousPreviousError;
+    int64_t measurementDelta = 0;
     if(derivativeOnMeasurement){
-        int64_t unused;
-        measurementChange((int64_t)input, unused, secondErrorChange);   // D only; P stays on the error
+        measurementChange((int64_t)input, measurementDelta, secondErrorChange);
     }
 
     int64_t deltaP = divCarry(satMul((int64_t)kp, errorChange), PID_SCALE, velocityPRemainder);
 
     int64_t deltaI = 0;
     if(withinIntegralThreshold(error)){
-        int64_t kiError = (int64_t)ki * error;     // fits: |ki| <= 2^31, |error| < 2^32
-        int64_t term = satMul(kiError, (int64_t)dt_us);
-        if(dtRemainder != 0){
-            term = satAdd(term, mulFrac(kiError, dtRemainder, (int64_t)hz));
-        }
-        deltaI = divCarry(term, INTEGRAL_DIV, velocityIntegralRemainder);
+        // Ki * error / (1000 * Hz) keeps the exact rate without a rounded
+        // microsecond interval or an intermediate multiplication by it.
+        deltaI = divCarry((int64_t)ki * error, (int64_t)hz * PID_SCALE,
+                          fixedVelocityIntegralRemainder);
     }
 
     int64_t deltaD = 0;

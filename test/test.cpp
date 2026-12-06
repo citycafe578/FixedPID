@@ -1401,8 +1401,7 @@ void testFixedRateTimeBase() {
     for (int i = 0; i < 300000; i++) {
       out = pid.updateVelocityFixedRate(1000, 0);
     }
-    testBool("Velocity fixed-rate integral 300 kHz time base",
-             out >= 999990 && out <= 1000000);
+    testResult("Velocity fixed-rate integral 300 kHz time base", 1000000, out);
   }
 
   // Divisible frequencies stay identical to the variable-dt path.
@@ -1701,6 +1700,78 @@ void testRangeProtection() {
   }
 }
 
+void testVariableVelocityWithJitter() {
+  const uint32_t intervals[] = {1000, 2000, 500, 1000};
+  const int32_t samples[] = {10, 20, 15, 15};
+  const int32_t expected[] = {10000, 5000, -10000, 0};
+
+  FixedPID errorD, measurementD;
+  errorD.setTunings(0, 0, 1000);
+  measurementD.setTunings(0, 0, 1000);
+  measurementD.setDerivativeOnMeasurement(true);
+  measurementD.updateVelocity(900, 0, 1000);
+
+  for (int i = 0; i < 4; i++) {
+    testResult("Velocity D with alternating dt", expected[i],
+               errorD.updateVelocity(samples[i], 0, intervals[i]));
+    testResult("Velocity measurement D with alternating dt", expected[i],
+               measurementD.updateVelocity(900 + i, -samples[i], intervals[i]));
+  }
+
+  errorD.reset();
+  testResult("Velocity reset clears the previous dt", 5000,
+             errorD.updateVelocity(10, 0, 2000));
+}
+
+void testReverseIntegralAntiWindup() {
+  for (int sign = -1; sign <= 1; sign += 2) {
+    FixedPID variable, fixed;
+    FixedPID* controllers[] = {&variable, &fixed};
+    for (FixedPID* pid : controllers) {
+      pid->setTunings(3000, -1000000, 0);
+      pid->setOutputLimits(-100, 100);
+    }
+    fixed.setFrequency(1000);
+    testResult("Negative Ki unwinds at variable-dt output limit", sign * 100,
+               variable.update(sign * 100, 0, 1000));
+    testResult("Negative Ki unwinds at fixed-rate output limit", sign * 100,
+               fixed.updateFixedRate(sign * 100, 0));
+    testResult("Variable-dt keeps integral that opposes saturation", -sign * 100,
+               variable.update(0, 0, 1000));
+    testResult("Fixed-rate keeps integral that opposes saturation", -sign * 100,
+               fixed.updateFixedRate(0, 0));
+
+    for (FixedPID* pid : controllers) {
+      pid->reset();
+      pid->setTunings(-3000, -1000000, 0);
+    }
+    variable.update(sign * 100, 0, 1000);
+    fixed.updateFixedRate(sign * 100, 0);
+    testResult("Variable-dt rejects integral that deepens saturation", 0,
+               variable.update(0, 0, 1000));
+    testResult("Fixed-rate rejects integral that deepens saturation", 0,
+               fixed.updateFixedRate(0, 0));
+  }
+}
+
+void testVelocityFixedRateFraction() {
+  FixedPID pid;
+  pid.setTunings(0, 1, 0);
+  pid.setFrequency(3);
+  for (int i = 0; i < 2999; i++) {
+    pid.updateVelocityFixedRate(1, 0);
+  }
+  testResult("Fixed-rate velocity carries the full 3 Hz fraction", 1,
+             pid.updateVelocityFixedRate(1, 0));
+
+  pid.reset();
+  for (int i = 0; i < 2999; i++) {
+    pid.updateVelocityFixedRate(-1, 0);
+  }
+  testResult("Fixed-rate velocity carries a negative 3 Hz fraction", -1,
+             pid.updateVelocityFixedRate(-1, 0));
+}
+
 // ========================================================
 // BENCHMARK
 // ========================================================
@@ -1977,6 +2048,9 @@ void setup() {
   testRangeProtection();
   testDerivativeOnMeasurement();
   testSetTuningsFloat();
+  testVariableVelocityWithJitter();
+  testReverseIntegralAntiWindup();
+  testVelocityFixedRateFraction();
 
   Serial.println();
   Serial.println("========================================");

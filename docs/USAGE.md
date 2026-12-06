@@ -109,10 +109,10 @@ In `setup()` you can also write the gains as plain numbers: `setTuningsFloat(1.5
 | --- | --- |
 | `update(target, input, dt_us)` | The loop period varies (typical for loops driven by `loop()` or sensor interrupts). You pass the measured `dt_us` every call. |
 | `updateFixedRate(target, input)` | The loop is driven by a timer or RTOS tick at a fixed frequency. Call `setFrequency(hz)` once first. |
-| `updateVelocity(target, input, dt_us)` | The actuator expects *changes* (incremental actuators). Variable `dt`. See [Velocity form](#8-velocity-form). |
+| `updateVelocity(target, input, dt_us)` | The controller calculates changes internally and returns the accumulated command. Variable `dt`. See [Velocity form](#8-velocity-form). |
 | `updateVelocityFixedRate(target, input)` | Same, at a fixed frequency. |
 
-All four return the new controller output, limited by `setOutputLimits()`. At rates that divide 1,000,000 evenly (500, 1000, 2000, 4000, ... Hz) `update(.., 1000000 / hz)` and `updateFixedRate(..)` return exactly the same values for inputs in the normal working range (the fuzz test checks this).
+All four return the new controller output. Valid updates apply `setOutputLimits()`. A zero time step or an unconfigured or invalid fixed frequency returns `0`, even if the limits exclude zero. At rates that divide 1,000,000 evenly (500, 1000, 2000, 4000, ... Hz) `update(.., 1000000 / hz)` and `updateFixedRate(..)` return exactly the same values for inputs in the normal working range (the fuzz test checks this).
 
 Do not mix position-form and velocity-form calls on one instance: they keep different internal state. Use one `FixedPID` per control loop.
 
@@ -122,7 +122,7 @@ Defaults are what a freshly constructed `FixedPID` uses.
 
 | Function | Default | What it does |
 | --- | --- | --- |
-| `setTunings(kp, ki, kd)` | `0, 0, 0` | Gains, each `real * 1000`. With all zeros the output is always `0`. |
+| `setTunings(kp, ki, kd)` | `0, 0, 0` | Gains, each `real * 1000`. All-zero gains contribute no new P, I or D action. Velocity form can retain its previous command. |
 | `setOutputLimits(min, max)` | `INT32_MIN, INT32_MAX` | Clamps the returned output. If `min > max` the two are swapped. |
 | `setIntegralLimits(min, max)` | `INT32_MIN, INT32_MAX` | Clamps the **integral term's contribution to the output** (output units, not error units). Swapped if `min > max`. Position form only. |
 | `setTuningsFloat(kp, ki, kd)` | – | Same as `setTunings()` but takes plain numbers (`1.5f`), rounded to 0.001. Uses floating point only inside this call, so use it in `setup()`. Returns `false` if a gain is NaN (set to 0) or outside ±2,147,483.647 (saturated); the other gains are still applied. |
@@ -146,7 +146,7 @@ Things to know:
 
 **Integral limits** bound how much the I term alone may add to the output. The internal integral state is clamped together with it, so after the limit is reached, reversing the error starts to unwind the integral immediately instead of first "paying back" an invisible excess.
 
-**Anti-windup.** In the position form, a new integral value is only kept if the unclamped output is not already beyond a limit in the direction of the error. In other words: while the output is saturated and the error would push it further, the integral stops growing.
+**Anti-windup.** In the position form, a new integral value is only kept if the integral change does not push the unclamped output farther past a limit. The check accounts for the sign of Ki.
 
 Recommended setup:
 
@@ -182,7 +182,7 @@ By default the derivative acts on the *error*, so a sudden change of `target` pr
 pid.setDerivativeOnMeasurement(true);   // D = -Kd * d(input)/dt
 ```
 
-A setpoint step then causes no kick, and with a constant `target` the output is identical to the default. Details:
+A setpoint step then causes no kick, and with a constant `target`, the D calculations agree once their sample histories match and the deadband has no effect. Details:
 
 * Works with all four update functions. In the velocity form only D moves to the measurement; P and I stay on the error.
 * The first update after switching it on (or after `reset()`) only records the input, so the initial input value does not cause a kick.
@@ -198,16 +198,16 @@ Things that differ from the position form:
 * `setIntegralLimits()` is **not used**. The accumulator is limited only by `setOutputLimits()`, which also acts as the anti-windup.
 * After `reset()` (and after construction) the accumulator starts at `0`. There is no way to preload it with the actuator's current value yet.
 * P, I and D contributions are fractions of an output unit per step. The remainder is carried to the next call, so slow, small changes are not lost to rounding.
-* The D term works on the second difference of the error, so a step in `target` produces a spike. `setDerivativeOnMeasurement(true)` moves D to the measurement and avoids it.
+* The D increment is the difference between two successive slopes. At a fixed rate it reduces to the scaled second difference. A step in `target` can produce a spike. `setDerivativeOnMeasurement(true)` moves D to the measurement and avoids it.
 
-Use it for actuators that integrate your command (valves moved by increments, stepper-style positioners). For everything else the position form is simpler.
+Pass the return value directly to an actuator that accepts an absolute command. If the actuator requires a per-step increment, compute the difference between consecutive returned commands.
 
 ## 9. Input ranges and numeric behavior
 
 ### Guarantees
 
 * Any `int32_t` target, input and gain, any `uint32_t` `dt_us`, any valid frequency: the library never overflows `int64_t` and has no undefined behavior. Intermediate products that would overflow **saturate** instead, so the output simply ends up at the corresponding output limit.
-* The returned value is always inside `[outputMin, outputMax]`.
+* Valid updates return a value inside `[outputMin, outputMax]`. Invalid timing returns `0`.
 * Results are exact whenever the intermediate values fit in `int64_t`; extreme combinations (huge gains × huge errors × huge `dt`) may saturate earlier than the mathematically exact value would.
 * The behavior is checked by unit tests, a 128-bit reference model and a sanitizer-instrumented fuzz test (see [Running the tests](#14-running-the-tests)).
 
@@ -320,7 +320,7 @@ Remember the stored gains are `real * 1000`: a gain change of `1` in the stored 
 
 | Symptom | Likely cause and fix |
 | --- | --- |
-| Output is always `0` | All gains are zero; `dt_us` is `0`; or you call a `*FixedRate` function without a valid `setFrequency()` (check its return value); or the error is inside the deadband. |
+| Output is always `0` | Check for a zero time step, an invalid fixed frequency, or gains or errors that produce no new control action. |
 | Output sticks at a limit | The output limit is reached and the error keeps the same sign; check units and gain scale (remember the `* 1000`). |
 | Slow creep or overshoot after a long saturation | Set `setIntegralLimits()` (position form) and make sure output limits match the actuator. |
 | Jump when the loop is re-enabled | Call `reset()` when you restart the loop. |

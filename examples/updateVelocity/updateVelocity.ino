@@ -3,6 +3,10 @@
 
 FixedPID pid;
 
+constexpr uint32_t SAMPLE_HZ = 1000;
+constexpr uint32_t SAMPLE_PERIOD_US = 1000000UL / SAMPLE_HZ;
+uint32_t lastSampleUs = 0;
+
 int32_t actuatorCommand = 0;
 uint32_t sample = 0;
 
@@ -17,14 +21,24 @@ void setup(){
     );
 
 	pid.setOutputLimits(-10000, 10000);
-	pid.setIntegralLimits(-3000, 3000);
-	pid.setFrequency(1000);
+	pid.setFrequency(SAMPLE_HZ);
 	pid.setErrorDeadband(8);
 	pid.setErrorIntegralThreshold(250);
 	pid.setDerivativeFilter(250);
+	lastSampleUs = micros();
 }
 
 void loop(){
+	const uint32_t now = micros();
+	if (now - lastSampleUs < SAMPLE_PERIOD_US) {
+		return;
+	}
+	lastSampleUs += SAMPLE_PERIOD_US;
+	// Skip missed ticks instead of running several updates back to back.
+	if (now - lastSampleUs >= SAMPLE_PERIOD_US) {
+		lastSampleUs = now;
+	}
+
 	int32_t target = 1000;
 
 	// This example treats actuatorCommand as a position-like actuator value.
@@ -49,5 +63,4 @@ void loop(){
 	}
 
 	sample++;
-	delay(1);
 }

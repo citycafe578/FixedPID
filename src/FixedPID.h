@@ -13,8 +13,8 @@
 //   output                int32_t, limited by setOutputLimits()
 //
 // Range protection: every int32 input, every int32 gain and every uint32 dt is
-// accepted. Intermediate arithmetic saturates instead of overflowing, so the
-// result is always inside the output limits and there is no undefined behavior.
+// accepted. Intermediate arithmetic saturates instead of overflowing, so there
+// is no undefined behavior. Valid updates return an output inside the limits.
 // See docs/USAGE.md for details.
 class FixedPID{
     public:
@@ -69,6 +69,7 @@ class FixedPID{
         int32_t finishPosition(int64_t error, int64_t newIntegral, int64_t newIntegralFrac, int64_t D);
         int32_t finishVelocity(int64_t error, int64_t deltaP, int64_t deltaI, int64_t deltaD);
 
+        uint32_t previousVelocityDt;
         int64_t previousPreviousError;
         int64_t velocityOutput;
 
@@ -77,6 +78,7 @@ class FixedPID{
 
         int64_t integralFracRemainder;     // position-form, fixed-rate non-divisible frequencies
         int64_t velocityIntegralRemainder;
+        int64_t fixedVelocityIntegralRemainder;
         int64_t velocityPRemainder;
         int64_t velocityDRemainder;        // fixed-rate velocity D (exact, denominator PID_SCALE)
         int64_t velocityDFraction;         // variable-dt velocity D (Q20 fraction)

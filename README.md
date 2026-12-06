@@ -32,9 +32,9 @@ FixedPID uses integer arithmetic with `int64_t` intermediate calculations instea
 
 ## Status
 
-**Version: v1.1.0**
+**Version: v1.1.1**
 
-Adds optional derivative on measurement and a float tuning helper on top of v1.0.0. Fully backward compatible: existing code behaves exactly as before. See [Changelog](#changelog).
+Fixes velocity-form calculations with changing sample intervals and non-divisible fixed frequencies, and corrects anti-windup direction for negative Ki. See [Changelog](#changelog).
 
 ---
 
@@ -251,13 +251,13 @@ The appropriate value depends on sensor noise, loop frequency, and the dynamics 
 
 ### `setDerivativeOnMeasurement(bool enable)`
 
-By default the D term acts on the error, so a sudden change of `target` produces a one-step spike (derivative kick). With
+By default the D term acts on the error, so a sudden change of `target` can produce a spike (derivative kick). With
 
 ```cpp
 pid.setDerivativeOnMeasurement(true);
 ```
 
-the D term acts on the measurement instead: `D = -Kd · d(input)/dt`. A setpoint step no longer kicks, and with a constant `target` the result is identical to the default.
+the D term acts on the measurement instead: `D = -Kd · d(input)/dt`. A setpoint step no longer kicks, and with a constant `target`, the D calculations agree once their sample histories match and the deadband has no effect.
 
 * Default is `false`. Works with all four update functions. In velocity form only the D term moves to the measurement; P and I stay on the error.
 * The first update after switching it on (or after `reset()`) only records the input, so the initial input value does not cause a kick.
@@ -309,7 +309,7 @@ int32_t out = pid.updateVelocityFixedRate(target, input);
 
 Velocity-form PID calculates changes to the controller output rather than directly calculating the complete positional output from the current error.
 
-This form can be useful for incremental or rate-style actuators and for control systems where incremental output behavior is preferred.
+Both velocity-form functions return the accumulated actuator command. For an actuator that requires a per-step increment, compute the difference between consecutive returned commands.
 
 Notes:
 
@@ -353,7 +353,7 @@ Integral limits and output limits serve different purposes:
 
 FixedPID includes conditional integral-state updating to reduce integral windup.
 
-When the calculated output is already saturated and the current error would push it further into saturation, the newly accumulated integral state is not saved.
+When the calculated output is already saturated and the integral change would push it further into saturation, the newly accumulated integral state is not saved.
 
 The current cycle can still use the calculated integral contribution before the final output is clamped.
 
@@ -396,8 +396,8 @@ v1.0.0 includes an automated test suite covering functional behavior, edge cases
 ========================================
              TEST RESULT
 ========================================
-Total : 173
-PASS  : 173
+Total : 196
+PASS  : 196
 FAIL  : 0
 ========================================
        ALL TESTS PASSED
@@ -542,6 +542,12 @@ Planned for a later major release:
 
 ## Changelog
 
+### v1.1.1
+
+* Corrected velocity-form D for varying sample intervals, including derivative on measurement.
+* Preserved the full fixed-rate velocity integral remainder and corrected position-form anti-windup for negative Ki.
+* Added regression tests and paced the fixed-rate examples using `micros()`.
+
 ### v1.1.0
 
 New (backward compatible, existing behavior is unchanged):
@@ -610,7 +616,7 @@ Fixes for issues found while reviewing v0.2:
 
 ## Current Status
 
-The library files are included in this release (`src/`), and the 173-test suite passes on an ESP32.
+The library source is in `src/`. The test suite can run on a PC or on an ESP32.
 
 FixedPID is also being validated in real-world use on my ESP32-based drone project. As with any control library, verify the behavior on your own hardware before relying on it.
 
